@@ -3,11 +3,11 @@
 **Protocol version:** 1.0  
 **Publication date:** December 3, 2026  
 **Status:** Draft — Specification Only (no official implementation; third-party implementations are welcome)  
-**Author:** DoTVPN Project  
+**Author:** LinLLC  
 
 > ⚠️ **IMPORTANT NOTICE**
 >
-> DoTVPN exists **solely as a protocol specification (concept document)**.
+> DoTVPN exists **solely as a protocol specification (concept document)**, authored by **LinLLC**.
 > The official client, core, server, and builds **will NOT be created by the author**.
 >
 > However, the creation of independent implementations — clients, cores, servers,
@@ -157,8 +157,11 @@ dotvpn://my-secret-key@vpn.example.com
 
 **Full configuration:**
 ```
-dotvpn://pq-secret-key-9a8b7c@dns.example.com:853?enc=x25519mlkem768&sni=dns.google,dns10.quad9.com,max.ru,ya.ru&alpn=do-t&qtype=TXT&mtu=200&padding=random&noise=10#MyStealthVPN
+dotvpn://pq-secret-key-9a8b7c@dns.example.com:853?enc=x25519mlkem768&sni=dns.example.com,resolver.example.net&alpn=do-t&qtype=TXT&mtu=120&padding=random&noise=10#MyStealthVPN
 ```
+
+> The `sni` pool should contain domains covered by the server certificate.
+> See `SECURITY.md`, Open Issue #1.
 
 ### 4.5. Parsing Rules
 
@@ -213,6 +216,9 @@ Each DNS message in the TLS stream is prefixed with a 2-byte length field:
 After the TLS connection is established, an additional PQ handshake is performed
 to protect the payload.
 
+> ⚠️ This inner handshake as described below conflicts with the DNS-only framing
+> rule of §5.3/§7. See `SECURITY.md`, Open Issue #2, for recommended resolutions.
+
 ### 6.1. Key Exchange Algorithm
 
 **ML-KEM-768** (Kyber768, NIST FIPS 203) is used in hybrid mode with X25519.
@@ -263,6 +269,9 @@ nonce_base = HKDF-Expand(master_secret, info="dotvpn-nonce-base", L=12)
 - **Nonce:** 12 bytes, formed as `nonce_base XOR sequence_number`
 - **Additional Data (AD):** TXID (2 bytes) + Session ID (2 bytes)
 - **Tag:** 16 bytes (embedded in ciphertext)
+
+> ⚠️ A 16-bit sequence number wraps and would reuse the nonce. Mandatory rekeying
+> or an extended counter is required. See `SECURITY.md`, Open Issue #3.
 
 ---
 
@@ -405,7 +414,7 @@ domains (e.g. `mozilla.com`, `apple.com`, `wikipedia.org`).
 
 ### 9.3. Padding
 
-The `padding` parameter controls adding random bytes to the end of DNS packets:
+The `padding` parameter controls size obfuscation of DNS messages:
 
 | Mode | Description |
 |------|-------------|
@@ -413,6 +422,10 @@ The `padding` parameter controls adding random bytes to the end of DNS packets:
 | `random` | Random size up to MTU |
 | `fixed` | Fixed size (alignment) |
 | `adaptive` | Adaptive padding matching real DNS traffic sizes |
+
+> Padding MUST be carried inside the DNS message — use EDNS(0) padding (RFC 8467)
+> or TXT character-strings. Appending raw bytes after the DNS message produces
+> malformed packets. See `SECURITY.md`, Open Issue #4.
 
 ### 9.4. Traffic Shaping
 
@@ -435,6 +448,7 @@ different target servers).
 - Each logical session receives a unique `Session ID` (16 bits)
 - Up to 65535 simultaneous sessions per TLS connection
 - DNS transaction TXID is **not related** to Session ID (used only at the DNS layer)
+- IDs MUST be allocated uniquely, not chosen at random (collision risk)
 
 ### 10.3. Flow Control
 
@@ -488,7 +502,7 @@ different target servers).
 
 | Attack | Protection mechanism |
 |--------|----------------------|
-| Replay | Sequence-number-based nonce |
+| Replay | Sequence-number-based nonce; 0-RTT disabled |
 | MITM | TLS 1.3 + server certificate verification |
 | Traffic analysis | Padding + Noise + Traffic Shaping |
 | SNI blocking | SNI Rotation |
@@ -498,9 +512,10 @@ different target servers).
 ### 12.3. Recommendations
 
 1. **Always verify the server certificate** in any implementation
-2. **Use at least 3 domains in the SNI pool** for effective rotation
+2. **Use at least 3 domains in the SNI pool**, all covered by the server certificate
 3. **Do not disable the Noise Engine** in regions with active TSPU
 4. **Track specification updates** for new PQ algorithms
+5. **Read `SECURITY.md`** — stealth is a design goal, not a guarantee
 
 ---
 
@@ -508,7 +523,7 @@ different target servers).
 
 > ## 🚫 NO OFFICIAL IMPLEMENTATION IS PLANNED
 >
-> DoTVPN is **solely a protocol specification (concept document)**.
+> DoTVPN is **solely a protocol specification (concept document)** authored by **LinLLC**.
 > The specification author **will not create** a client, core, server, builds,
 > or any official software components.
 
@@ -523,8 +538,8 @@ different target servers).
 
 ### 13.1. Component Status
 
-| Component | By the spec author | By third parties |
-|-----------|--------------------|------------------|
+| Component | By LinLLC | By third parties |
+|-----------|-----------|------------------|
 | Client | ❌ Not created | ✅ Welcome |
 | Core | ❌ Not created | ✅ Welcome |
 | Server | ❌ Not created | ✅ Welcome |
@@ -541,18 +556,16 @@ different target servers).
 
 ### 13.2. Recommendations for Third-Party Implementers
 
-If you are creating your own DoTVPN implementation, it is recommended to:
-
 1. **Follow this specification (v1.0)** and the standards listed in Appendix B.1.
 2. **Parse URIs strictly per RFC 3986** according to Section 4.
 3. **Always verify the server certificate.** Do not use `InsecureSkipVerify` in production builds.
-4. **Implement all stealth mechanisms** (SNI Rotation, Noise Engine, Padding, Traffic Shaping) — without them the key property of the protocol is lost.
+4. **Implement all stealth mechanisms** (SNI Rotation, Noise Engine, Padding, Traffic Shaping).
 5. **Use ALPN `do-t` and port 853** by default.
 6. **Follow the cryptographic scheme** of Section 6: X25519MLKEM768 + HKDF-SHA256 + AES-256-GCM.
 7. **Label compatibility** as "DoTVPN v1.0 compatible" if the implementation follows the spec.
-8. **Provide attribution** — a link to this specification (CC BY-SA 4.0 license).
-9. **Perform an independent security audit** before publishing. Responsibility for correctness and security rests with the implementation author.
-10. **Spec improvement proposals are welcome** — as are reports of inconsistencies and ambiguities.
+8. **Provide attribution to LinLLC** — a link to this specification (CC BY-SA 4.0 license).
+9. **Perform an independent security audit** before publishing.
+10. **Resolve the open issues** listed in `SECURITY.md` and document your decisions.
 
 ### 13.3. What Exists
 
@@ -565,11 +578,11 @@ If you are creating your own DoTVPN implementation, it is recommended to:
 
 ### 13.4. Disclaimer
 
-The specification author is not responsible for any third-party implementations,
-their security, correctness, or use. Any implementation created by third parties
-based on this document is not an official DoTVPN product and is not supported by
-the specification author. Nevertheless, the creation of such implementations
-**is welcome**.
+The specification author (**LinLLC**) is not responsible for any third-party
+implementations, their security, correctness, or use. Any implementation created
+by third parties based on this document is not an official product of **LinLLC**
+and is not supported by the author. Nevertheless, the creation of such
+implementations **is welcome**.
 
 ---
 
@@ -617,6 +630,7 @@ c0 0c                                 # Name pointer → offset 12
 - **RFC 4648** — The Base16, Base32, and Base64 Data Encodings
 - **RFC 7858** — Specification for DNS over TLS
 - **RFC 8446** — The Transport Layer Security (TLS) Protocol Version 1.3
+- **RFC 8467** — Padding Policies for EDNS(0)
 - **RFC 3986** — Uniform Resource Identifier (URI)
 - **RFC 5869** — HMAC-based Key Derivation Function (HKDF)
 - **FIPS 203** — Module-Lattice-Based Key-Encapsulation Mechanism (ML-KEM)
@@ -634,8 +648,8 @@ The `dotvpn://` URI format may be integrated by third-party developers into:
 Integration requires adding a `dotvpn://` scheme parser per Section 4 and
 implementing the transport per Sections 5-10.
 
-**Official integration is not performed by the specification author; however,
-third-party integration and plugin creation are welcome.**
+**Official integration is not performed by LinLLC; however, third-party
+integration and plugin creation are welcome.**
 
 ---
 
@@ -643,14 +657,14 @@ third-party integration and plugin creation are welcome.**
 
 | Version | Date | Changes |
 |---------|------|---------|
-| 1.0 | 2026-12-03 | Initial publication. Stated: no official implementation (client, core, server, builds) will be created by the author; third-party implementations are welcome |
+| 1.0 | 2026-12-03 | Initial publication by **LinLLC**. Stated: no official implementation (client, core, server, builds) will be created by the author; third-party implementations are welcome |
 
 ---
 
 ## Documentation License
 
-This document is distributed under the **CC BY-SA 4.0** license
-(Creative Commons Attribution-ShareAlike 4.0 International).
+This document, authored by **LinLLC**, is distributed under the **CC BY-SA 4.0**
+license (Creative Commons Attribution-ShareAlike 4.0 International).
 
 ---
 
